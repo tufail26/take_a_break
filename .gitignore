@@ -1,0 +1,23 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# next.js
+/.next/
+/out/
+/build
+
+# misc
+.DS_Store
+*.pem
+.env
+.env*.local
+!.env.example
+
+# private uploaded KYC documents
+/storage/
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts

@@ -1,0 +1,23 @@
+name: take-a-break
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: take-a-break-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: take_a_break
+      POSTGRES_PASSWORD: take_a_break_dev_password
+      POSTGRES_DB: take_a_break
+    ports:
+      - "5432:5432"
+    volumes:
+      - take_a_break_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U take_a_break -d take_a_break"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  take_a_break_pgdata:
