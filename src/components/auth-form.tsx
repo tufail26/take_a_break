@@ -270,13 +270,6 @@ export function AuthForm({ initialMode, googleEnabled }: AuthFormProps) {
           </>
         )}
 
-        {mode === "login" && (
-          <div className="mt-5 rounded-xl bg-brand-50/70 px-3.5 py-2.5 text-xs text-brand-900 dark:border dark:border-brand-500/20 dark:bg-brand-500/10 dark:text-brand-200">
-            <span className="font-semibold">Seeded demo account:</span>{" "}
-            <code className="font-mono">demo@takeabreak.app</code> /{" "}
-            <code className="font-mono">TakeABreakDemo2027!</code>
-          </div>
-        )}
       </div>
     </div>
   );
