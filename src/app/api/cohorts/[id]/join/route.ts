@@ -17,7 +17,6 @@ export async function POST(
     const result = await prisma.$transaction(async (tx) => {
       const cohort = await tx.cohort.findFirst({
         where: { OR: [{ id }, { slug: id }] },
-        include: { _count: { select: { members: true } } },
       });
 
       if (!cohort) {

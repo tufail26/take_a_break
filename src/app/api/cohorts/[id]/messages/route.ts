@@ -18,7 +18,7 @@ export async function GET(
 
   const messages = await prisma.chatMessage.findMany({
     where: { cohortId: cohort.id },
-    orderBy: { createdAt: "asc" },
+    orderBy: { createdAt: "desc" },
     take: 150,
     include: {
       user: {
@@ -26,6 +26,7 @@ export async function GET(
       },
     },
   });
+  messages.reverse();
 
   return NextResponse.json({
     messages: messages.map((m) => ({
@@ -67,7 +68,13 @@ export async function POST(
     );
   }
 
-  const body = await req.json();
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
   const parsed = chatMessageSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(

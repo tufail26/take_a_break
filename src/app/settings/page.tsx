@@ -20,26 +20,34 @@ export default function SettingsPage() {
   const [bio, setBio] = useState("");
   const [interests, setInterests] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (status === "unauthenticated") {
-      router.push("/login?callbackUrl=/settings");
+      router.replace("/login?callbackUrl=/settings");
       return;
     }
     if (status !== "authenticated") return;
 
     fetch("/api/profile")
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => {
+        if (!r.ok) throw new Error("Failed to load profile");
+        return r.json();
+      })
       .then((data) => {
-        if (data?.user) {
-          setName(data.user.name || "");
-          setPhone(data.user.phone || "");
-          setHomeCity(data.user.homeCity || "");
-          setCountry(data.user.country || "");
-          setBio(data.user.bio || "");
-          setInterests(data.user.interests || []);
-        }
+        if (!data?.user) throw new Error("Missing profile");
+        setName(data.user.name || "");
+        setPhone(data.user.phone || "");
+        setHomeCity(data.user.homeCity || "");
+        setCountry(data.user.country || "");
+        setBio(data.user.bio || "");
+        setInterests(data.user.interests || []);
+        setLoadFailed(false);
+      })
+      .catch(() => {
+        setLoadFailed(true);
+        toast.error("Could not load settings. Please refresh.");
       })
       .finally(() => setLoading(false));
   }, [status, router]);
@@ -59,9 +67,9 @@ export default function SettingsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, phone, homeCity, country, bio, interests }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        toast.error(data.error || "Could not save settings.");
+        toast.error(data?.error || "Could not save settings.");
         return;
       }
       await update();
@@ -193,7 +201,7 @@ export default function SettingsPage() {
         </div>
 
         <div className="flex justify-end border-t border-gray-100 pt-5 dark:border-slate-800">
-          <button type="submit" disabled={saving} className="btn-primary px-6 py-2.5">
+          <button type="submit" disabled={saving || loadFailed} className="btn-primary px-6 py-2.5">
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             Save changes
           </button>

@@ -9,6 +9,43 @@ import {
   savePrivateKycFile,
 } from "@/lib/storage";
 
+async function matchesDeclaredMime(file: File): Promise<boolean> {
+  const bytes = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+
+  if (file.type === "image/jpeg") {
+    return (
+      bytes.length >= 3 &&
+      bytes[0] === 0xff &&
+      bytes[1] === 0xd8 &&
+      bytes[2] === 0xff
+    );
+  }
+  if (file.type === "image/png") {
+    return (
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    );
+  }
+  if (file.type === "application/pdf") {
+    return (
+      bytes.length >= 5 &&
+      bytes[0] === 0x25 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x44 &&
+      bytes[3] === 0x46 &&
+      bytes[4] === 0x2d
+    );
+  }
+  return false;
+}
+
 export async function GET() {
   const session = await auth();
   if (!session?.user?.id) {
@@ -72,9 +109,28 @@ export async function POST(req: Request) {
       );
     }
 
+    if (idFile.size === 0 || selfieFile.size === 0) {
+      return NextResponse.json(
+        { error: "Uploaded files cannot be empty." },
+        { status: 400 }
+      );
+    }
+
+    const maxMb = Math.round(MAX_KYC_FILE_BYTES / (1024 * 1024));
     if (idFile.size > MAX_KYC_FILE_BYTES || selfieFile.size > MAX_KYC_FILE_BYTES) {
       return NextResponse.json(
-        { error: "Each file must be 5 MB or smaller." },
+        { error: `Each file must be ${maxMb} MB or smaller.` },
+        { status: 400 }
+      );
+    }
+
+    const [docValid, selfieValid] = await Promise.all([
+      matchesDeclaredMime(idFile),
+      matchesDeclaredMime(selfieFile),
+    ]);
+    if (!docValid || !selfieValid) {
+      return NextResponse.json(
+        { error: "File contents do not match the declared JPG, PNG, or PDF type." },
         { status: 400 }
       );
     }

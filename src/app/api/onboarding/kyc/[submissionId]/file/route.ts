@@ -28,13 +28,16 @@ export async function GET(
     const mime = kind === "selfie" ? submission.selfieMime : submission.docMimeType;
     const bytes = await readPrivateKycFile(filePath);
 
-    return new NextResponse(new Uint8Array(bytes), {
-      headers: {
-        "Content-Type": mime,
-        "Cache-Control": "private, no-store",
-        "X-Content-Type-Options": "nosniff",
-      },
-    });
+    const headers: Record<string, string> = {
+      "Content-Type": mime,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    };
+    if (mime === "application/pdf") {
+      headers["Content-Disposition"] = "attachment";
+    }
+
+    return new NextResponse(new Uint8Array(bytes), { headers });
   } catch {
     return NextResponse.json({ error: "File unavailable" }, { status: 404 });
   }

@@ -36,6 +36,7 @@ export default function MyCohortsPage() {
   const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
+    if (status === "loading") return;
     if (status !== "authenticated") {
       setLoading(false);
       return;
@@ -99,7 +100,7 @@ export default function MyCohortsPage() {
         <div>
           <h1 className="text-3xl font-bold text-ink-900 dark:text-slate-100">Your joined cohorts</h1>
           <p className="mt-1 text-sm text-ink-500 dark:text-slate-400">
-            Persisted to PostgreSQL — stay connected with your travel groups across devices.
+            Stay connected with your travel groups across devices.
           </p>
         </div>
         <Link href="/explore" className="btn-secondary">

@@ -42,6 +42,7 @@ export default function WishlistPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (status === "loading") return;
     if (status !== "authenticated") {
       setLoading(false);
       return;

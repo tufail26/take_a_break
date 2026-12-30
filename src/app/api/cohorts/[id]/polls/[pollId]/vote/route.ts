@@ -33,14 +33,24 @@ export async function POST(
     );
   }
 
-  const body = await req.json();
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
   const parsed = votePollSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid option" }, { status: 400 });
   }
 
   const option = await prisma.pollOption.findFirst({
-    where: { id: parsed.data.optionId, pollId },
+    where: {
+      id: parsed.data.optionId,
+      pollId,
+      poll: { cohortId: cohort.id },
+    },
   });
   if (!option) {
     return NextResponse.json({ error: "Option not found" }, { status: 404 });
