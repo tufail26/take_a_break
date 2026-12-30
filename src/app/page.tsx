@@ -8,6 +8,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { HeroCarousel } from "@/components/hero-carousel";
+import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { formatCurrency } from "@/lib/utils";
 
@@ -67,6 +68,9 @@ const BENEFITS = [
 ];
 
 export default async function HomePage() {
+  const session = await auth();
+  const isLoggedIn = Boolean(session?.user);
+
   let featured = FALLBACK_DESTINATIONS;
   try {
     const dbDestinations = await prisma.destination.findMany({
@@ -111,21 +115,29 @@ export default async function HomePage() {
                 Explore destinations
                 <ArrowRight className="h-4 w-4" />
               </Link>
-              <Link href="/signup" className="btn-secondary px-6 py-3 text-base">
-                Create free account
-              </Link>
+              {isLoggedIn ? (
+                <Link href="/my-cohorts" className="btn-secondary px-6 py-3 text-base">
+                  Your cohorts
+                </Link>
+              ) : (
+                <Link href="/signup" className="btn-secondary px-6 py-3 text-base">
+                  Create free account
+                </Link>
+              )}
             </div>
-            <p className="mt-4 text-xs text-ink-400">
-              By joining Take a Break you agree to our{" "}
-              <Link href="/terms" className="underline hover:text-brand-600">
-                Terms
-              </Link>{" "}
-              and{" "}
-              <Link href="/privacy" className="underline hover:text-brand-600">
-                Privacy Policy
-              </Link>
-              .
-            </p>
+            {!isLoggedIn && (
+              <p className="mt-4 text-xs text-ink-400">
+                By joining Take a Break you agree to our{" "}
+                <Link href="/terms" className="underline hover:text-brand-600">
+                  Terms
+                </Link>{" "}
+                and{" "}
+                <Link href="/privacy" className="underline hover:text-brand-600">
+                  Privacy Policy
+                </Link>
+                .
+              </p>
+            )}
           </div>
 
           <HeroCarousel />
