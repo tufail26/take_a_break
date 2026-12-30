@@ -1,23 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
-import { signOut, useSession } from "next-auth/react";
+import { signOut } from "next-auth/react";
 import {
   ChevronRight,
   Compass,
   HelpCircle,
-  Loader2,
   LogOut,
   Luggage,
   Settings,
   ShieldCheck,
-  User,
   Users,
 } from "lucide-react";
 import { UserAvatar } from "@/components/avatar";
 
-interface ProfileData {
+export interface ProfileData {
   id: string;
   name: string;
   email: string;
@@ -37,54 +34,7 @@ const KYC_BADGE_MAP: Record<string, { label: string; style: string }> = {
   NOT_STARTED: { label: "Unverified", style: "bg-gray-100 text-ink-700 dark:bg-slate-800 dark:text-slate-300" },
 };
 
-export default function ProfilePage() {
-  const { status } = useSession();
-  const [profile, setProfile] = useState<ProfileData | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (status !== "authenticated") {
-      setLoading(false);
-      return;
-    }
-    fetch("/api/profile")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data?.user) setProfile(data.user);
-      })
-      .finally(() => setLoading(false));
-  }, [status]);
-
-  if (status === "loading" || loading) {
-    return (
-      <div className="container-page flex items-center justify-center py-24 text-sm text-ink-500">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading profile...
-      </div>
-    );
-  }
-
-  if (status !== "authenticated" || !profile) {
-    return (
-      <div className="container-page py-20">
-        <div className="card-surface mx-auto max-w-lg p-10 text-center">
-          <User className="mx-auto h-10 w-10 text-brand-500" />
-          <h1 className="mt-4 text-2xl font-bold text-ink-900 dark:text-slate-100">Your Profile</h1>
-          <p className="mt-2 text-sm text-ink-500 dark:text-slate-400">
-            Log in to edit your profile, customize travel interests, and track verification.
-          </p>
-          <div className="mt-6 flex justify-center gap-3">
-            <Link href="/login?callbackUrl=/profile" className="btn-primary">
-              Log in
-            </Link>
-            <Link href="/signup" className="btn-secondary">
-              Create account
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
+export default function ProfileClient({ profile }: { profile: ProfileData }) {
   const badge = KYC_BADGE_MAP[profile.kycStatus] ?? KYC_BADGE_MAP.NOT_STARTED;
 
   return (
