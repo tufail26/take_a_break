@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import {
+  AlertCircle,
+  AlertTriangle,
   Camera,
   CheckCircle2,
   FileText,
@@ -18,17 +20,63 @@ import { KYC_DOC_OPTIONS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
 const STEPS = ["ID Upload", "Selfie", "Review"] as const;
+const MAX_KYC_MB = 2;
+const MAX_KYC_BYTES = MAX_KYC_MB * 1024 * 1024;
+const ALLOWED_ID_MIMES = new Set(["image/jpeg", "image/png", "application/pdf"]);
+const ALLOWED_SELFIE_MIMES = new Set(["image/jpeg", "image/png"]);
+
+function formatMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+async function matchesDeclaredMime(file: File): Promise<boolean> {
+  const bytes = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  if (file.type === "image/jpeg") {
+    return (
+      bytes.length >= 3 &&
+      bytes[0] === 0xff &&
+      bytes[1] === 0xd8 &&
+      bytes[2] === 0xff
+    );
+  }
+  if (file.type === "image/png") {
+    return (
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    );
+  }
+  if (file.type === "application/pdf") {
+    return (
+      bytes.length >= 5 &&
+      bytes[0] === 0x25 && // %
+      bytes[1] === 0x50 && // P
+      bytes[2] === 0x44 && // D
+      bytes[3] === 0x46 && // F
+      bytes[4] === 0x2d    // -
+    );
+  }
+  return false;
+}
 
 export default function VerificationPage() {
   const router = useRouter();
-  const { status } = useSession();
+  const { status, update } = useSession();
 
   const [step, setStep] = useState(0);
   const [docType, setDocType] = useState("");
   const [idFile, setIdFile] = useState<File | null>(null);
   const [idPreviewUrl, setIdPreviewUrl] = useState<string | null>(null);
+  const [idError, setIdError] = useState<string | null>(null);
   const [selfieFile, setSelfieFile] = useState<File | null>(null);
   const [selfiePreviewUrl, setSelfiePreviewUrl] = useState<string | null>(null);
+  const [selfieError, setSelfieError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [webcamActive, setWebcamActive] = useState(false);
   const [webcamError, setWebcamError] = useState<string | null>(null);
@@ -39,7 +87,7 @@ export default function VerificationPage() {
 
   useEffect(() => {
     if (status === "unauthenticated") {
-      router.push("/login?callbackUrl=/onboarding/verification");
+      router.replace("/login?callbackUrl=/onboarding/verification");
     }
   }, [status, router]);
 
@@ -57,8 +105,33 @@ export default function VerificationPage() {
     setWebcamActive(false);
   };
 
+  const clearIdFile = () => {
+    if (idPreviewUrl) URL.revokeObjectURL(idPreviewUrl);
+    setIdFile(null);
+    setIdPreviewUrl(null);
+  };
+
+  const clearSelfieFile = () => {
+    if (selfiePreviewUrl) URL.revokeObjectURL(selfiePreviewUrl);
+    setSelfieFile(null);
+    setSelfiePreviewUrl(null);
+  };
+
+  const failId = (message: string) => {
+    clearIdFile();
+    setIdError(message);
+    toast.error(message);
+  };
+
+  const failSelfie = (message: string) => {
+    clearSelfieFile();
+    setSelfieError(message);
+    toast.error(message);
+  };
+
   const startWebcam = async () => {
     setWebcamError(null);
+    setSelfieError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
       setWebcamError("Camera not supported in this browser. Please upload a photo instead.");
       return;
@@ -91,46 +164,87 @@ export default function VerificationPage() {
     canvas.toBlob(
       (blob) => {
         if (!blob) return;
+        stopWebcam();
+        if (blob.size === 0) {
+          failSelfie("Captured selfie was empty. Please try again.");
+          return;
+        }
+        if (blob.size > MAX_KYC_BYTES) {
+          failSelfie(
+            `Captured selfie is ${formatMb(blob.size)}. Maximum allowed size is ${MAX_KYC_MB} MB.`
+          );
+          return;
+        }
         const file = new File([blob], "selfie.jpg", { type: "image/jpeg" });
         if (selfiePreviewUrl) URL.revokeObjectURL(selfiePreviewUrl);
+        setSelfieError(null);
         setSelfieFile(file);
         setSelfiePreviewUrl(URL.createObjectURL(file));
-        stopWebcam();
       },
       "image/jpeg",
       0.85
     );
   };
 
-  const handleIdFile = (file: File | undefined) => {
+  const handleIdFile = async (file: File | undefined) => {
     if (!file) return;
-    if (!["image/jpeg", "image/png", "application/pdf"].includes(file.type)) {
-      toast.error("ID document must be JPG, PNG, or PDF.");
+    setIdError(null);
+
+    if (!ALLOWED_ID_MIMES.has(file.type)) {
+      failId("ID document must be JPG, PNG, or PDF.");
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("File must be 5 MB or smaller.");
+    if (file.size === 0) {
+      failId("Uploaded file cannot be empty.");
       return;
     }
+    if (file.size > MAX_KYC_BYTES) {
+      failId(
+        `"${file.name}" is ${formatMb(file.size)}. Each file must be ${MAX_KYC_MB} MB or smaller.`
+      );
+      return;
+    }
+
+    const validHeader = await matchesDeclaredMime(file);
+    if (!validHeader) {
+      failId("File contents do not match the declared JPG, PNG, or PDF type.");
+      return;
+    }
+
     if (idPreviewUrl) URL.revokeObjectURL(idPreviewUrl);
     setIdFile(file);
     setIdPreviewUrl(file.type.startsWith("image/") ? URL.createObjectURL(file) : null);
   };
 
-  const handleSelfieUpload = (file: File | undefined) => {
+  const handleSelfieUpload = async (file: File | undefined) => {
     if (!file) return;
-    if (!["image/jpeg", "image/png"].includes(file.type)) {
-      toast.error("Selfie must be JPG or PNG.");
+    stopWebcam();
+    setSelfieError(null);
+
+    if (!ALLOWED_SELFIE_MIMES.has(file.type)) {
+      failSelfie("Selfie must be a JPG or PNG image.");
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("Selfie must be 5 MB or smaller.");
+    if (file.size === 0) {
+      failSelfie("Uploaded selfie cannot be empty.");
       return;
     }
+    if (file.size > MAX_KYC_BYTES) {
+      failSelfie(
+        `"${file.name}" is ${formatMb(file.size)}. Each file must be ${MAX_KYC_MB} MB or smaller.`
+      );
+      return;
+    }
+
+    const validHeader = await matchesDeclaredMime(file);
+    if (!validHeader) {
+      failSelfie("Selfie contents do not match a valid JPG or PNG image.");
+      return;
+    }
+
     if (selfiePreviewUrl) URL.revokeObjectURL(selfiePreviewUrl);
     setSelfieFile(file);
     setSelfiePreviewUrl(URL.createObjectURL(file));
-    stopWebcam();
   };
 
   const handleSubmit = async () => {
@@ -146,11 +260,12 @@ export default function VerificationPage() {
         method: "POST",
         body: formData,
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        toast.error(data.error || "Could not submit verification.");
+        toast.error(data?.error || "Could not submit verification.");
         return;
       }
+      await update();
       toast.success("Verification submitted for review!");
       router.push("/onboarding/interests");
     } catch {
@@ -161,8 +276,8 @@ export default function VerificationPage() {
   };
 
   const canNext =
-    (step === 0 && Boolean(docType) && Boolean(idFile)) ||
-    (step === 1 && Boolean(selfieFile));
+    (step === 0 && Boolean(docType) && Boolean(idFile) && !idError) ||
+    (step === 1 && Boolean(selfieFile) && !selfieError);
 
   return (
     <div className="container-page max-w-2xl py-10">
@@ -181,6 +296,12 @@ export default function VerificationPage() {
         <p className="mt-1 text-sm text-ink-500 dark:text-slate-400">
           Files are stored privately outside public web paths and reviewed solely for traveler safety.
         </p>
+        <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <p>
+            <strong>Demo only:</strong> Please upload a sample image or file instead of a real government ID or personal document.
+          </p>
+        </div>
 
         {/* Stepper */}
         <div className="mt-6 grid grid-cols-3 gap-2">
@@ -235,11 +356,13 @@ export default function VerificationPage() {
               onDrop={(e) => {
                 e.preventDefault();
                 setDragging(false);
-                handleIdFile(e.dataTransfer.files[0]);
+                void handleIdFile(e.dataTransfer.files[0]);
               }}
               className={cn(
                 "rounded-2xl border-2 border-dashed p-6 text-center transition",
-                dragging
+                idError
+                  ? "border-red-400 bg-red-50/60 dark:border-red-500/60 dark:bg-red-500/10"
+                  : dragging
                   ? "border-brand-500 bg-brand-50 dark:bg-brand-500/20"
                   : "border-brand-300 bg-brand-50/30 dark:border-brand-500/40 dark:bg-brand-500/10"
               )}
@@ -271,7 +394,11 @@ export default function VerificationPage() {
                       type="file"
                       accept="image/jpeg,image/png,application/pdf"
                       className="sr-only"
-                      onChange={(e) => handleIdFile(e.target.files?.[0])}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        void handleIdFile(file);
+                      }}
                     />
                   </label>
                 </div>
@@ -281,19 +408,35 @@ export default function VerificationPage() {
                   <p className="text-sm font-semibold text-ink-900 dark:text-slate-100">
                     Drag &amp; drop your ID here, or choose a file
                   </p>
-                  <p className="text-xs text-ink-500 dark:text-slate-400">JPG, PNG, or PDF (max 5 MB)</p>
+                  <p className="text-xs text-ink-500 dark:text-slate-400">
+                    JPG, PNG, or PDF (max {MAX_KYC_MB} MB)
+                  </p>
                   <label className="btn-primary mt-2 cursor-pointer">
                     Choose file
                     <input
                       type="file"
                       accept="image/jpeg,image/png,application/pdf"
                       className="sr-only"
-                      onChange={(e) => handleIdFile(e.target.files?.[0])}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        void handleIdFile(file);
+                      }}
                     />
                   </label>
                 </div>
               )}
             </div>
+
+            {idError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700 dark:border-red-500/40 dark:bg-red-500/15 dark:text-red-300"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{idError}</span>
+              </div>
+            )}
           </div>
         )}
 
@@ -343,13 +486,24 @@ export default function VerificationPage() {
                       type="file"
                       accept="image/jpeg,image/png"
                       className="sr-only"
-                      onChange={(e) => handleSelfieUpload(e.target.files?.[0])}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        void handleSelfieUpload(file);
+                      }}
                     />
                   </label>
                 </div>
               </div>
             ) : (
-              <div className="rounded-2xl border-2 border-dashed border-brand-300 bg-brand-50/30 p-8 dark:border-brand-500/40 dark:bg-brand-500/10">
+              <div
+                className={cn(
+                  "rounded-2xl border-2 border-dashed p-8 transition",
+                  selfieError
+                    ? "border-red-400 bg-red-50/60 dark:border-red-500/60 dark:bg-red-500/10"
+                    : "border-brand-300 bg-brand-50/30 dark:border-brand-500/40 dark:bg-brand-500/10"
+                )}
+              >
                 <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-full border-2 border-brand-500 bg-white text-brand-600 dark:bg-slate-800 dark:text-brand-400">
                   <Camera className="h-10 w-10" />
                 </div>
@@ -357,7 +511,7 @@ export default function VerificationPage() {
                   Take a clear selfie matching your ID photo
                 </p>
                 <p className="mt-1 text-xs text-ink-500 dark:text-slate-400">
-                  Good lighting, no sunglasses, face centered.
+                  Good lighting, no sunglasses, face centered. JPG or PNG (max {MAX_KYC_MB} MB).
                 </p>
                 <div className="mt-5 flex flex-wrap justify-center gap-3">
                   <button type="button" onClick={startWebcam} className="btn-primary">
@@ -369,12 +523,27 @@ export default function VerificationPage() {
                       type="file"
                       accept="image/jpeg,image/png"
                       className="sr-only"
-                      onChange={(e) => handleSelfieUpload(e.target.files?.[0])}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        void handleSelfieUpload(file);
+                      }}
                     />
                   </label>
                 </div>
               </div>
             )}
+
+            {selfieError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-left text-sm font-medium text-red-700 dark:border-red-500/40 dark:bg-red-500/15 dark:text-red-300"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{selfieError}</span>
+              </div>
+            )}
+
             {webcamError && (
               <p className="text-xs font-medium text-amber-700 dark:text-amber-300">{webcamError}</p>
             )}

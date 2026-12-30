@@ -77,27 +77,42 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
       return true;
     },
-    async jwt({ token, user }) {
-      const lookupEmail = user?.email?.toLowerCase() ?? token.email?.toLowerCase();
-      if (user?.id || lookupEmail) {
-        const dbUser = await prisma.user.findFirst({
-          where: user?.id ? { OR: [{ id: user.id }, ...(lookupEmail ? [{ email: lookupEmail }] : [])] } : { email: lookupEmail! },
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            image: true,
-            kycStatus: true,
-            interests: true,
-          },
-        });
-        if (dbUser) {
-          token.sub = dbUser.id;
-          token.name = dbUser.name;
-          token.email = dbUser.email;
-          token.picture = dbUser.image;
-          token.kycStatus = dbUser.kycStatus;
-          token.interests = dbUser.interests;
+    async jwt({ token, user, trigger }) {
+      const shouldRefresh =
+        Boolean(user) || trigger === "update" || !token.sub;
+
+      if (shouldRefresh) {
+        const lookupEmail =
+          user?.email?.toLowerCase() ?? token.email?.toLowerCase();
+        const lookupId = user?.id ?? token.sub;
+
+        if (lookupId || lookupEmail) {
+          const dbUser = await prisma.user.findFirst({
+            where: lookupId
+              ? {
+                  OR: [
+                    { id: lookupId },
+                    ...(lookupEmail ? [{ email: lookupEmail }] : []),
+                  ],
+                }
+              : { email: lookupEmail! },
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              image: true,
+              kycStatus: true,
+              interests: true,
+            },
+          });
+          if (dbUser) {
+            token.sub = dbUser.id;
+            token.name = dbUser.name;
+            token.email = dbUser.email;
+            token.picture = dbUser.image;
+            token.kycStatus = dbUser.kycStatus;
+            token.interests = dbUser.interests;
+          }
         }
       }
       return token;
