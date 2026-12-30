@@ -68,9 +68,53 @@ export function CohortChatClient({
   }, [cohortId]);
 
   useEffect(() => {
-    fetchAll();
-    const timer = setInterval(fetchAll, 5000);
-    return () => clearInterval(timer);
+    let cancelled = false;
+    let inFlight = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const poll = async () => {
+      if (cancelled || inFlight || document.visibilityState !== "visible") return;
+      inFlight = true;
+      try {
+        await fetchAll();
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const start = () => {
+      if (timer !== null) return;
+      timer = setInterval(() => {
+        void poll();
+      }, 12000);
+    };
+
+    const stop = () => {
+      if (timer === null) return;
+      clearInterval(timer);
+      timer = null;
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void poll();
+        start();
+      } else {
+        stop();
+      }
+    };
+
+    void poll();
+    if (document.visibilityState === "visible") {
+      start();
+    }
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      cancelled = true;
+      stop();
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
   }, [fetchAll]);
 
   const handleSend = async (e: React.FormEvent) => {
@@ -83,12 +127,14 @@ export function CohortChatClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ body: draft.trim() }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "Could not send message.");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.message) {
+        toast.error(data?.error || "Could not send message.");
         return;
       }
-      setMessages((prev) => [...prev, data.message]);
+      setMessages((prev) =>
+        prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]
+      );
       setDraft("");
     } catch {
       toast.error("Failed to send message.");
@@ -102,18 +148,22 @@ export function CohortChatClient({
       toast.info("Join this cohort to vote in polls.");
       return;
     }
-    const res = await fetch(`/api/cohorts/${cohortId}/polls/${pollId}/vote`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ optionId }),
-    });
-    if (!res.ok) {
-      const data = await res.json();
-      toast.error(data.error || "Could not submit vote.");
-      return;
+    try {
+      const res = await fetch(`/api/cohorts/${cohortId}/polls/${pollId}/vote`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ optionId }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        toast.error(data?.error || "Could not submit vote.");
+        return;
+      }
+      await fetchAll();
+      toast.success("Vote recorded!");
+    } catch {
+      toast.error("Failed to submit vote.");
     }
-    await fetchAll();
-    toast.success("Vote recorded!");
   };
 
   const handleCreatePoll = async (e: React.FormEvent) => {
@@ -130,16 +180,20 @@ export function CohortChatClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: pollQuestion.trim(), options: cleaned }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "Could not create poll.");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.poll) {
+        toast.error(data?.error || "Could not create poll.");
         return;
       }
-      setPolls((prev) => [data.poll, ...prev]);
+      setPolls((prev) =>
+        prev.some((p) => p.id === data.poll.id) ? prev : [data.poll, ...prev]
+      );
       setPollQuestion("");
       setPollOptions(["", ""]);
       setShowNewPoll(false);
       toast.success("Poll created!");
+    } catch {
+      toast.error("Failed to create poll.");
     } finally {
       setCreatingPoll(false);
     }
@@ -152,7 +206,7 @@ export function CohortChatClient({
         <div className="border-b border-gray-100 px-5 py-4 dark:border-slate-800">
           <h2 className="font-bold text-ink-900 dark:text-slate-100">{cohortTitle} — Group Chat</h2>
           <p className="text-xs text-ink-500 dark:text-slate-400">
-            Auto-refreshes every 5 seconds · Phase 2 preview backed by PostgreSQL
+            Auto-refreshes every 12 seconds while this tab is open
           </p>
         </div>
 
@@ -201,7 +255,10 @@ export function CohortChatClient({
           {!isAuthenticated ? (
             <div className="flex items-center justify-between rounded-xl bg-gray-50 px-4 py-3 text-sm dark:bg-slate-800">
               <span className="text-ink-600 dark:text-slate-300">Sign in to join the conversation.</span>
-              <Link href="/login" className="btn-primary py-1.5 text-xs">
+              <Link
+                href={`/login?callbackUrl=/cohorts/${cohortId}/chat`}
+                className="btn-primary py-1.5 text-xs"
+              >
                 Log in
               </Link>
             </div>
@@ -297,49 +354,55 @@ export function CohortChatClient({
           )}
 
           <div className="mt-4 space-y-4">
-            {polls.map((poll) => (
-              <div key={poll.id} className="rounded-xl border border-gray-100 bg-gray-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/60">
-                <p className="text-sm font-semibold text-ink-900 dark:text-slate-100">
-                  {poll.question}
-                </p>
-                <div className="mt-3 space-y-2">
-                  {poll.options.map((opt) => {
-                    const pct =
-                      poll.totalVotes > 0
-                        ? Math.round((opt.votes / poll.totalVotes) * 100)
-                        : 0;
-                    const chosen = poll.userVotedOptionId === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => handleVote(poll.id, opt.id)}
-                        className={cn(
-                          "relative w-full overflow-hidden rounded-lg border px-3 py-2 text-left text-xs font-medium transition",
-                          chosen
-                            ? "border-brand-500 bg-brand-50 text-brand-900 dark:bg-brand-500/20 dark:text-brand-200"
-                            : "border-gray-200 bg-white text-ink-700 hover:border-brand-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-brand-400"
-                        )}
-                      >
-                        <span
-                          className="absolute inset-y-0 left-0 bg-brand-100/70 transition-all dark:bg-brand-500/25"
-                          style={{ width: `${pct}%` }}
-                        />
-                        <span className="relative flex items-center justify-between gap-2">
-                          <span>{opt.label}</span>
-                          <span className="font-semibold text-ink-500 dark:text-slate-400">
-                            {opt.votes} ({pct}%)
+            {polls.length === 0 ? (
+              <p className="py-6 text-center text-xs text-ink-400 dark:text-slate-500">
+                No polls yet.
+              </p>
+            ) : (
+              polls.map((poll) => (
+                <div key={poll.id} className="rounded-xl border border-gray-100 bg-gray-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/60">
+                  <p className="text-sm font-semibold text-ink-900 dark:text-slate-100">
+                    {poll.question}
+                  </p>
+                  <div className="mt-3 space-y-2">
+                    {poll.options.map((opt) => {
+                      const pct =
+                        poll.totalVotes > 0
+                          ? Math.round((opt.votes / poll.totalVotes) * 100)
+                          : 0;
+                      const chosen = poll.userVotedOptionId === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleVote(poll.id, opt.id)}
+                          className={cn(
+                            "relative w-full overflow-hidden rounded-lg border px-3 py-2 text-left text-xs font-medium transition",
+                            chosen
+                              ? "border-brand-500 bg-brand-50 text-brand-900 dark:bg-brand-500/20 dark:text-brand-200"
+                              : "border-gray-200 bg-white text-ink-700 hover:border-brand-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-brand-400"
+                          )}
+                        >
+                          <span
+                            className="absolute inset-y-0 left-0 bg-brand-100/70 transition-all dark:bg-brand-500/25"
+                            style={{ width: `${pct}%` }}
+                          />
+                          <span className="relative flex items-center justify-between gap-2">
+                            <span>{opt.label}</span>
+                            <span className="font-semibold text-ink-500 dark:text-slate-400">
+                              {opt.votes} ({pct}%)
+                            </span>
                           </span>
-                        </span>
-                      </button>
-                    );
-                  })}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-2 text-[11px] text-ink-400 dark:text-slate-500">
+                    {poll.totalVotes} total vote{poll.totalVotes === 1 ? "" : "s"}
+                  </p>
                 </div>
-                <p className="mt-2 text-[11px] text-ink-400 dark:text-slate-500">
-                  {poll.totalVotes} total vote{poll.totalVotes === 1 ? "" : "s"}
-                </p>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       </aside>
